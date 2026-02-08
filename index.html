@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>π Digit Grid Visualizer</title>
+<style>
+  body {
+    font-family: system-ui, sans-serif;
+    background: #111;
+    color: #eee;
+    margin: 0;
+    padding: 1rem;
+  }
+  canvas {
+    display: block;
+    margin-top: 1rem;
+    background: #000;
+  }
+  input, button {
+    font-size: 1rem;
+    margin-right: 0.5rem;
+  }
+  #progress {
+    margin-top: 0.5rem;
+    font-family: monospace;
+  }
+</style>
+</head>
+<body>
+
+<h2>π Digit Grid Visualizer</h2>
+
+<label>Digits:</label>
+<input id="digits" type="number" value="2000" min="10" max="5000">
+<label>Columns:</label>
+<input id="cols" type="number" value="100" min="10">
+<button onclick="start()">Generate</button>
+<div id="progress"></div>
+
+<canvas id="canvas"></canvas>
+
+<script>
+const canvas = document.getElementById("canvas");
+const ctx = canvas.getContext("2d");
+const progressEl = document.getElementById("progress");
+
+const COLORS = [
+  "#1abc9c", "#2ecc71", "#3498db", "#9b59b6", "#34495e",
+  "#f1c40f", "#e67e22", "#e74c3c", "#ecf0f1", "#95a5a6"
+];
+
+/* ---------- Constants ---------- */
+
+const C = 640320n;
+const C3_OVER_24 = (C * C * C) / 24n;
+let i_counter = { value: 0n };
+let N = 0n;
+
+/* ---------- Utilities ---------- */
+
+function gcd_euclid(a, b) {
+  a = a < 0n ? -a : a;
+  b = b < 0n ? -b : b;
+  if (b > a) [a, b] = [b, a];
+  while (b !== 0n) {
+    const t = b;
+    b = a % b;
+    a = t;
+  }
+  return a;
+}
+
+/* ---------- Binary Splitting ---------- */
+
+function bs(a, b, factoring = false) {
+  if (b - a === 1n) {
+    let P = 1n, Q = 1n;
+    if (a !== 0n) {
+      i_counter.value++;
+      if (i_counter.value % 100n === 0n) {
+        progressEl.textContent =
+          `Computing terms: ${(Number(i_counter.value) * 100 / Number(N)).toFixed(1)}%`;
+      }
+      P = (6n * a - 5n) * (2n * a - 1n) * (6n * a - 1n);
+      Q = a * a * a * C3_OVER_24;
+    }
+    let T = P * (13591409n + 545140134n * a);
+    if (a & 1n) T = -T;
+    return [P, Q, T];
+  }
+
+  const m = (a + b) >> 1n;
+  let [P1, Q1, T1] = bs(a, m, factoring);
+  let [P2, Q2, T2] = bs(m, b, factoring);
+
+  if (factoring && b - a > 20n) {
+    const g = gcd_euclid(P1, Q2);
+    P1 /= g;
+    Q2 /= g;
+  }
+
+  return [
+    P1 * P2,
+    Q1 * Q2,
+    Q2 * T1 + P1 * T2
+  ];
+}
+
+/* ---------- Pell √10005 ---------- */
+
+function pellSqrt10005(digits) {
+  const D = 10005n;
+
+  let x1 = 1n,    y1 = 0n;
+  let x2 = 4001n, y2 = 40n;
+
+  const yTarget = 10n ** (BigInt(digits) / 2n + 6n);
+
+  while (true) {
+    const x = x1 * x2 + D * y1 * y2;
+    const y = x1 * y2 + y1 * x2;
+
+    if (y > yTarget) {
+      return [x, y];
+    }
+
+    x1 = x2; y1 = y2;
+    x2 = x;  y2 = y;
+  }
+}
+
+/* ---------- π Digits (fixed-point) ---------- */
+
+function generatePiDigits(digits) {
+  return new Promise(resolve => {
+    progressEl.textContent = "Starting binary splitting...";
+    i_counter.value = 0n;
+
+    const DIGITS_PER_TERM = 14.181;
+    N = BigInt(Math.floor(digits / DIGITS_PER_TERM) + 20);
+
+    const [P, Q, T] = bs(0n, N, true);
+
+    progressEl.textContent = "Computing √10005 (Pell)...";
+    const [x, y] = pellSqrt10005(digits);
+
+    progressEl.textContent = "Assembling π...";
+    const scale = 10n ** BigInt(digits);
+
+    // piInt = floor(π * 10^digits)
+    const piInt =
+      (426880n * x * scale * Q) /
+      (T * y);
+
+    progressEl.textContent = "";
+
+    // Return exactly `digits` digits, no decimal
+    resolve(
+      piInt
+        .toString()
+        .padStart(digits + 1, "0")
+        .slice(0, digits)
+    );
+  });
+}
+
+/* ---------- UI ---------- */
+
+function start() {
+  const digits = parseInt(document.getElementById("digits").value);
+  const cols = parseInt(document.getElementById("cols").value);
+  generatePiDigits(digits).then(piDigits => draw(piDigits, cols));
+}
+
+/* ---------- Drawing ---------- */
+
+function draw(piDigits, cols) {
+  const cell = 6;
+  const rows = Math.ceil(piDigits.length / cols);
+  canvas.width = cols * cell;
+  canvas.height = rows * cell;
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  let idx = 0;
+  for (let i = 0; i < rows * cols && idx < piDigits.length; i++) {
+    const d = piDigits.charCodeAt(idx++) - 48;
+    if (d < 0 || d > 9) continue;
+
+    const x = (i % cols) * cell;
+    const y = Math.floor(i / cols) * cell;
+
+    ctx.fillStyle = COLORS[d];
+    ctx.fillRect(x, y, cell, cell);
+    ctx.strokeStyle = "#222";
+    ctx.strokeRect(x, y, cell, cell);
+  }
+}
+</script>
+
+</body>
+</html>
